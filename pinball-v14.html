@@ -68,17 +68,10 @@
     {x: 92,  y: 192, r: 30, pts: 150, kind: 'photo', img: 'bendel',  label: 'BENDEL',  flash: 0},
     {x: 210, y: 168, r: 30, pts: 150, kind: 'photo', img: 'biscuit', label: 'BISCUIT', flash: 0},
     {x: 328, y: 192, r: 30, pts: 150, kind: 'photo', img: 'winston', label: 'WINSTON', flash: 0},
-    {x: 210, y: 348, r: 28, pts: 100, kind: 'paw',   flash: 0},
-    {x: 100, y: 300, r: 24, pts: 50,  kind: 'bone',  flash: 0},
-    {x: 320, y: 300, r: 24, pts: 50,  kind: 'ball',  flash: 0},
-    {x: 150, y: 440, r: 20, pts: 75,  kind: 'paw',   flash: 0},
-    {x: 300, y: 440, r: 20, pts: 75,  kind: 'paw',   flash: 0}
+    {x: 210, y: 348, r: 28, pts: 100, kind: 'paw',   flash: 0}
   ];
   // slingshots removed per user request
   var slings = [];
-  // side slide pocket: drop the ball in for 300
-  var saucer = {x: 96, y: 520, r: 26, flash: 0};
-  var slideUsed = false;
   // small posts for pinball-style random bounces
   var posts = [];
 
@@ -118,7 +111,6 @@
     newBall();
   }
   function newBall(){
-    slideUsed = false;
     ball.x = W/2 + (Math.random() < 0.5 ? -72 : 72) + (Math.random() - 0.5) * 16; ball.y = 150;
     ball.vx = 0; ball.vy = 0; ball.active = false;
   }
@@ -184,11 +176,53 @@
     if (lx < W/2) pressed.L = true; else pressed.R = true;
   }
   function releaseAll(){ pressed.L = false; pressed.R = false; }
-  cv.addEventListener('touchstart', function(e){ press(e.touches[0].clientX); launch(); e.preventDefault(); }, {passive:false});
-  cv.addEventListener('touchmove', function(e){ releaseAll(); press(e.touches[0].clientX); e.preventDefault(); }, {passive:false});
-  cv.addEventListener('touchend', function(e){ releaseAll(); e.preventDefault(); }, {passive:false});
-  cv.addEventListener('mousedown', function(e){ press(e.clientX); launch(); });
-  window.addEventListener('mouseup', releaseAll);
+
+  // multi-touch: each finger independently holds its own flipper
+  var touchSides = {};   // touch identifier -> 'L' | 'R'
+  function refreshPressed(){
+    var hasL = false, hasR = false;
+    for (var id in touchSides){
+      if (touchSides[id] === 'L') hasL = true;
+      if (touchSides[id] === 'R') hasR = true;
+    }
+    pressed.L = hasL; pressed.R = hasR;
+  }
+  function sideOfTouch(t){
+    var r = cv.getBoundingClientRect();
+    var lx = (t.clientX - r.left) / r.width * W;
+    return lx < W/2 ? 'L' : 'R';
+  }
+  cv.addEventListener('touchstart', function(e){
+    for (var i = 0; i < e.changedTouches.length; i++){
+      var t = e.changedTouches[i];
+      touchSides[t.identifier] = sideOfTouch(t);
+    }
+    refreshPressed(); launch();
+    e.preventDefault();
+  }, {passive:false});
+  cv.addEventListener('touchmove', function(e){ e.preventDefault(); }, {passive:false});
+  function touchEnd(e){
+    for (var i = 0; i < e.changedTouches.length; i++){
+      delete touchSides[e.changedTouches[i].identifier];
+    }
+    refreshPressed();
+    e.preventDefault();
+  }
+  cv.addEventListener('touchend', touchEnd, {passive:false});
+  cv.addEventListener('touchcancel', touchEnd, {passive:false});
+  // desktop mouse: hold both buttons for two flippers
+  var mouseL = false, mouseR = false;
+  cv.addEventListener('mousedown', function(e){
+    if (e.button === 2) { mouseR = true; }
+    else if (e.button === 0) { press(e.clientX); }
+    pressed.L = pressed.L || mouseL; pressed.R = pressed.R || mouseR;
+    launch();
+  });
+  cv.addEventListener('contextmenu', function(e){ e.preventDefault(); });
+  window.addEventListener('mouseup', function(e){
+    mouseR = false; mouseL = false;
+    if (!Object.keys(touchSides).length) releaseAll();
+  });
   window.addEventListener('keydown', function(e){
     if (e.key === 'ArrowLeft' || e.key === 'a') pressed.L = true;
     if (e.key === 'ArrowRight' || e.key === 'd') pressed.R = true;
@@ -299,7 +333,6 @@
   function step(dt){
     for (var i = 0; i < bumpers.length; i++) if (bumpers[i].flash > 0) bumpers[i].flash = Math.max(0, bumpers[i].flash - dt * 3);
     for (var i = 0; i < slings.length; i++) if (slings[i].flash > 0) slings[i].flash = Math.max(0, slings[i].flash - dt * 3);
-    if (saucer.flash > 0) saucer.flash = Math.max(0, saucer.flash - dt * 2);
     for (var i = pops.length - 1; i >= 0; i--){ pops[i].life -= dt * 1.4; pops[i].y -= 46 * dt; if (pops[i].life <= 0) pops.splice(i, 1); }
     updateFlippers(dt);
     if (!ball.active || over) return;
@@ -317,15 +350,6 @@
     for (var i = 0; i < bumpers.length; i++) collideCircle(bumpers[i], 1.22, true);
     for (var i = 0; i < posts.length; i++){ collideCircle(posts[i], 1.35, false); }
     for (var i = 0; i < flippers.length; i++) collideFlipper(flippers[i]);
-    // side slide pocket: +300, once per ball, then kick back out at top
-    if (ball.active && !slideUsed && Math.hypot(ball.x - saucer.x, ball.y - saucer.y) < 28){
-      slideUsed = true; saucer.flash = 1;
-      score += 300; scoreEl.textContent = score;
-      pops.push({x: saucer.x, y: saucer.y - 34, pts: 300, life: 1.5});
-      updateBest();
-      ball.x = W/2 + (Math.random() < 0.5 ? -50 : 50); ball.y = 150;
-      ball.vx = (Math.random() - 0.5) * 120; ball.vy = 140;
-    }
     if (ball.y > H + 20){
       ball.active = false;
       ballSaveUsed = false;
@@ -432,23 +456,6 @@
         else drawSock(b.x, b.y, b.r / 26);
       }
     }
-
-    // side slide pocket (300 pts)
-    ctx.save();
-    ctx.fillStyle = saucer.flash > 0 ? '#ffe08a' : 'rgba(255,209,102,.35)';
-    ctx.strokeStyle = '#1d3557'; ctx.lineWidth = 3;
-    ctx.beginPath(); ctx.roundRect(railL + 8, 420, 56, 200, 14); ctx.fill(); ctx.stroke();
-    ctx.globalAlpha = Math.max(0, Math.min(1, 0.55 + saucer.flash));
-    ctx.fillStyle = '#1d3557'; ctx.font = '900 16px -apple-system,sans-serif'; ctx.textAlign = 'center';
-    ctx.fillText('300', railL + 36, 446);
-    ctx.fillText('↓', railL + 36, 466);
-    ctx.restore();
-    ctx.beginPath(); ctx.arc(saucer.x, saucer.y, saucer.r, 0, 7);
-    ctx.fillStyle = saucer.flash > 0 ? '#ffe08a' : '#1d3557'; ctx.fill();
-    ctx.lineWidth = 4; ctx.strokeStyle = saucer.flash > 0 ? '#c4472e' : '#ffd166'; ctx.stroke();
-    if (saucer.flash > 0){ ctx.fillStyle = 'rgba(255,255,255,' + (0.5 * saucer.flash) + ')'; ctx.beginPath(); ctx.arc(saucer.x, saucer.y, saucer.r, 0, 7); ctx.fill(); }
-    ctx.fillStyle = saucer.flash > 0 ? '#1d3557' : '#ffd166'; ctx.font = '900 14px -apple-system,sans-serif'; ctx.textAlign = 'center';
-    ctx.fillText('300', saucer.x, saucer.y + 5);
 
     // slingshots (triangles above flippers)
     for (var i = 0; i < slings.length; i++){
